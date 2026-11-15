@@ -1,4 +1,4 @@
-FROM ghcr.io/unb-libraries/nginx-php:3.23.x
+FROM ghcr.io/unb-libraries/nginx-php:3.24.x
 
 ENV COMPOSER_ALLOW_SUPERUSER=1
 ENV DRUPAL_ADMIN_ACCOUNT_NAME=admin
@@ -31,7 +31,6 @@ RUN apk --no-cache add \
     php${PHP_VERSION}-intl \
     php${PHP_VERSION}-mbstring \
     php${PHP_VERSION}-mysqlnd \
-    php${PHP_VERSION}-opcache \
     php${PHP_VERSION}-pcntl \
     php${PHP_VERSION}-pecl-uploadprogress \
     php${PHP_VERSION}-pdo \
