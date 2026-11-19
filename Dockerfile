@@ -53,6 +53,9 @@ WORKDIR /app/html
 # Volumes
 VOLUME /app/html/sites/default
 
+ARG BUILD_DATE
+ARG VCS_REF=11.x-1.x
+ARG VERSION
 LABEL ca.unb.lib.generator="drupal11" \
   org.label-schema.build-date=$BUILD_DATE \
   org.label-schema.description="docker-drupal is the base drupal image at UNB Libraries." \
