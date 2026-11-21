@@ -14,11 +14,17 @@ RUN $RSYNC_MOVE /build/scripts/ /scripts/&& \
      /app/php/
 
 ARG BUILD_DATE
-ARG VCS_REF
+ARG VCS_REF=11.x-1.x-unblib
 ARG VERSION
-LABEL org.label-schema.build-date=$BUILD_DATE \
-  org.label-schema.vcs-ref="11.x-1.x-unblib" \
-  org.label-schema.version=$VERSION
+LABEL org.opencontainers.image.title="drupal" \
+  org.opencontainers.image.description="docker-drupal is the base drupal image at UNB Libraries." \
+  org.opencontainers.image.vendor="University of New Brunswick Libraries" \
+  org.opencontainers.image.authors="UNB Libraries <libsupport@unb.ca>" \
+  org.opencontainers.image.url="https://github.com/unb-libraries/docker-drupal" \
+  org.opencontainers.image.source="https://github.com/unb-libraries/docker-drupal" \
+  org.opencontainers.image.version="$VERSION" \
+  org.opencontainers.image.revision="$VCS_REF" \
+  org.opencontainers.image.created="$BUILD_DATE"
 
 # pre-init.d stamps $settings['deployment_identifier'] (service-container / APCu / Twig
 # cache key) from DRUPAL_DEPLOYMENT_IDENTIFIER, which each site sets in its own last layers:
