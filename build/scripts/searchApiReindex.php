@@ -16,15 +16,22 @@
  *   wipe             Deletes every document in those Solr cores, and clears the indexes on any
  *                    other backend.
  *   purge <epoch>    Deletes the documents in those Solr cores that were indexed before the given
- *                    Unix time, then prints the counts.
+ *                    Unix time, then prints the counts. Refuses unless the trackers were rebuilt
+ *                    completely and every index has nothing left to index.
+ *   tracking         The number of tracking tasks search_api still has to run for the indexes.
+ *   tracked          "yes" when this reindex rebuilt the trackers completely, otherwise "no".
+ *   tracked-set      Records that the trackers are complete; fails while tracking tasks remain.
  *   start-get        The reindex's recorded start time, or nothing.
- *   start-set <t>    Records the reindex's start time.
- *   start-clear      Forgets it.
+ *   start-set <t>    Records the reindex's start time, for a run whose trackers are not rebuilt.
+ *   start-clear      Forgets the start time and the trackers' state.
  *
  * Solr work goes through each server's own connector, so it uses the server's host, port, path,
  * core and credentials. A Solr core here belongs to one site in one environment: wiping or
  * purging it removes every document in it, including documents left under an old site hash,
  * which search_api's own clear cannot reach.
+ *
+ * A purge after an incomplete tracker rebuild would delete the documents of every item the
+ * trackers do not hold yet, so the purge checks the trackers itself.
  */
 
 declare(strict_types=1);
@@ -34,6 +41,7 @@ use Drupal\search_api\ServerInterface;
 use Drupal\search_api_solr\SolrBackendInterface;
 
 const REINDEX_START_STATE = 'drupal_job.reindex.started';
+const REINDEX_TRACKED_STATE = 'drupal_job.reindex.tracked';
 
 /**
  * Prints a message on stderr and ends the script with status 1.
@@ -117,6 +125,40 @@ function reindex_delete(ServerInterface $server, string $query): void {
 }
 
 /**
+ * The number of tracking tasks search_api still has to run for the indexes.
+ *
+ * Rebuilding a tracker queues one task per index, which adds the next page of items each time it
+ * runs; it is gone once the tracker holds every item.
+ */
+function reindex_tracking_tasks(): int {
+  $tasks = \Drupal::service('search_api.task_manager');
+  $count = 0;
+  foreach (array_keys(reindex_indexes()) as $id) {
+    $count += $tasks->getTasksCount(['type' => 'trackItems', 'index_id' => $id]);
+  }
+  return $count;
+}
+
+/**
+ * Ends the script unless the indexes are complete enough to purge.
+ */
+function reindex_check_complete(): void {
+  if (!\Drupal::state()->get(REINDEX_TRACKED_STATE, FALSE)) {
+    reindex_fail('Not purging: this reindex has not rebuilt the trackers completely');
+  }
+  $tracking = reindex_tracking_tasks();
+  if ($tracking > 0) {
+    reindex_fail("Not purging: $tracking tracking tasks remain, so the trackers miss items");
+  }
+  foreach (reindex_indexes() as $id => $index) {
+    $remaining = $index->getTrackerInstance()->getRemainingItemsCount();
+    if ($remaining > 0) {
+      reindex_fail("Not purging: index $id has $remaining items left to index");
+    }
+  }
+}
+
+/**
  * Prints each Solr core's document count.
  */
 function reindex_print_counts(): void {
@@ -167,6 +209,7 @@ switch ($operation) {
     if (!ctype_digit($argument)) {
       reindex_fail('purge needs a Unix time');
     }
+    reindex_check_complete();
     $before = gmdate('Y-m-d\TH:i:s\Z', (int) $argument);
     foreach (reindex_solr_servers() as $id => $server) {
       $count = reindex_count($server);
@@ -175,6 +218,22 @@ switch ($operation) {
       reindex_delete($server, 'timestamp:[* TO "' . $before . '"}');
       printf("Purged %s (%s): documents indexed before %s, %d documents before, %d after\n", $id, reindex_core($server), $before, $count, reindex_count($server));
     }
+    break;
+
+  case 'tracking':
+    print(reindex_tracking_tasks() . "\n");
+    break;
+
+  case 'tracked':
+    print(\Drupal::state()->get(REINDEX_TRACKED_STATE, FALSE) ? "yes\n" : "no\n");
+    break;
+
+  case 'tracked-set':
+    $tracking = reindex_tracking_tasks();
+    if ($tracking > 0) {
+      reindex_fail("The trackers are incomplete: $tracking tracking tasks remain");
+    }
+    \Drupal::state()->set(REINDEX_TRACKED_STATE, TRUE);
     break;
 
   case 'start-get':
@@ -189,10 +248,11 @@ switch ($operation) {
       reindex_fail('start-set needs a Unix time');
     }
     \Drupal::state()->set(REINDEX_START_STATE, (int) $argument);
+    \Drupal::state()->delete(REINDEX_TRACKED_STATE);
     break;
 
   case 'start-clear':
-    \Drupal::state()->delete(REINDEX_START_STATE);
+    \Drupal::state()->deleteMultiple([REINDEX_START_STATE, REINDEX_TRACKED_STATE]);
     break;
 
   default:

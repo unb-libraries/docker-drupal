@@ -8,15 +8,17 @@
 #   reindex.sh --wipe     Empties the site's Solr cores (and clears indexes on other backends)
 #                         first. Search returns nothing until the reindex completes. Use it after
 #                         a configset or schema change that existing documents do not fit.
-#   reindex.sh --resume   Finishes a reindex that stopped part way: indexes what is left, then
-#                         purges as above, using the stopped run's start time.
+#   reindex.sh --resume   Finishes a reindex that stopped part way, using the stopped run's start
+#                         time: rebuilds the trackers again unless that run completed them,
+#                         indexes what is left, then purges as above.
 #
 # REINDEX_BATCH_SIZE sets the items per batch; the default is each index's cron batch size.
 #
 # Progress is read from the trackers, never from drush's exit status: search_api skips a batch
 # while cron holds the index's lock, so indexing is repeated until nothing is left, and the job
-# fails after three runs in a row index nothing. The purge runs only once every index is
-# complete, so a failed or stopped run never deletes documents.
+# fails after three runs in a row index nothing. The purge runs only once the trackers were
+# rebuilt completely and every index is complete, and the PHP helper checks both again itself:
+# a purge with an incomplete tracker would delete the documents of every item it misses.
 set -eu
 
 usage() {
@@ -76,9 +78,24 @@ else
   if [ "$mode" = wipe ]; then
     log_helper wipe
   fi
+fi
+
+# A tracker rebuild that stopped part way leaves the trackers holding only some items, and
+# search_api's cron goes on adding the rest a page at a time. Rebuilding again is the only way to
+# know they are complete.
+if [ "$(helper tracked)" = yes ]; then
+  log "The trackers were rebuilt completely by the stopped run"
+else
   log "Rebuilding the trackers"
   # shellcheck disable=SC2086
   $DRUSH search-api:rebuild-tracker
+  tracking=$(helper tracking)
+  if [ "$tracking" -gt 0 ]; then
+    echo "The tracker rebuild left $tracking tracking tasks. Check the site's log, then run the" \
+      "reindex again with --resume." >&2
+    exit 1
+  fi
+  helper tracked-set
 fi
 
 for index in $indexes; do
