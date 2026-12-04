@@ -48,6 +48,7 @@ RUN apk --no-cache add \
   $RSYNC_MOVE /build/nginx/server/ "$NGINX_CONFD_DIR/server/" && \
   /scripts/setupDoasConf.sh && \
   /scripts/linkDrupalCronEntryInit.sh && \
+  /scripts/linkDrupalJobEntryInit.sh && \
   rm -rf ~/.composer/cache
 WORKDIR /app/html
 
