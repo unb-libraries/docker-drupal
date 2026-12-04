@@ -7,6 +7,7 @@ ENV ENABLE_NEWRELIC_TRACING=false
 COPY ./build /build
 RUN $RSYNC_MOVE /build/scripts/ /scripts/&& \
   /scripts/linkDrupalCronEntryInitUnb.sh && \
+  /scripts/linkDrupalJobEntryInitUnb.sh && \
   mkdir -p /app/php && \
   cp /build/php-src/ContainerStderrLogger.php \
      /build/php-src/services.yml \
