@@ -201,6 +201,21 @@ function rebuild_count(ServerInterface $server): int {
 }
 
 /**
+ * Commits a Solr server's core, so a count sees every document sent to it.
+ *
+ * search_api_solr sends documents with commitWithin, so they become visible up to a second after
+ * the request that indexed them.
+ */
+function rebuild_commit(ServerInterface $server): void {
+  $backend = $server->getBackend();
+  assert($backend instanceof SolrBackendInterface);
+  $connector = $backend->getSolrConnector();
+  $update = $connector->getUpdateQuery();
+  $update->addCommit();
+  $connector->update($update);
+}
+
+/**
  * The live and target server of each Solr server the indexes use, keyed by server ID.
  *
  * @return array<string, array{0: \Drupal\search_api\ServerInterface, 1: \Drupal\search_api\ServerInterface}>
@@ -523,6 +538,7 @@ switch ($operation) {
   case 'counts':
     $state = rebuild_require();
     foreach (rebuild_server_pairs($state['target']) as $id => [$live, $shadow]) {
+      rebuild_commit($shadow);
       printf("%s: live %s %d, target %s %d\n", $id, rebuild_core($live), rebuild_count($live), rebuild_core($shadow), rebuild_count($shadow));
     }
     break;
