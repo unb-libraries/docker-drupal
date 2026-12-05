@@ -12,6 +12,20 @@
 #                         time: rebuilds the trackers again unless that run completed them,
 #                         indexes what is left, then purges as above.
 #
+# A shadow build fills a second, empty Solr core per server while search keeps answering from the
+# live one, for a configset change that existing documents do not fit:
+#
+#   reindex.sh --rebuild [--core-suffix S] [--host H] [--resume]
+#                         Indexes every item into the core each Solr server uses plus S (default
+#                         ".next"), on host H when set, then indexes again the items changed
+#                         meanwhile. --resume continues a stopped build. The live cores and the
+#                         live trackers are not written.
+#   reindex.sh --finish   After the operator swaps the cores, or points the servers at the built
+#                         ones: indexes again into the live cores the items changed since the build
+#                         began, deletes the documents of items that no longer exist, and forgets
+#                         the build.
+#   reindex.sh --forget   Forgets a stopped shadow build, so --rebuild can start a new one.
+#
 # REINDEX_BATCH_SIZE sets the items per batch; the default is each index's cron batch size.
 #
 # Progress is read from the trackers, never from drush's exit status: search_api skips a batch
@@ -23,22 +37,49 @@ set -eu
 
 usage() {
   echo "Usage: $0 [--wipe | --resume]" >&2
+  echo "       $0 --rebuild [--core-suffix S] [--host H] [--resume] | --finish | --forget" >&2
   exit 64
 }
 
 mode=refresh
-for arg in "$@"; do
-  case "$arg" in
+resume=no
+suffix=.next
+host=
+targeted=no
+while [ $# -gt 0 ]; do
+  case "$1" in
     --wipe) [ "$mode" = refresh ] || usage; mode=wipe ;;
-    --resume) [ "$mode" = refresh ] || usage; mode=resume ;;
+    --resume) [ "$resume" = no ] || usage; resume=yes ;;
+    --rebuild | --finish | --forget)
+      [ "$mode" = refresh ] || usage
+      mode=${1#--}
+      ;;
+    --core-suffix | --host)
+      [ $# -ge 2 ] || usage
+      if [ "$1" = --host ]; then host=$2; else suffix=$2; fi
+      targeted=yes
+      shift
+      ;;
     *) usage ;;
   esac
+  shift
 done
+case "$mode" in
+  refresh) [ "$resume" = no ] || mode=resume ;;
+  rebuild) ;;
+  *) [ "$resume" = no ] || usage ;;
+esac
+[ "$targeted" = no ] || [ "$mode" = rebuild ] || usage
 
 # DRUSH holds the command and its options, so it is split into words on purpose.
 # shellcheck disable=SC2086
 helper() {
   $DRUSH php:script /scripts/searchApiReindex.php -- "$@"
+}
+
+# shellcheck disable=SC2086
+rebuild_helper() {
+  $DRUSH php:script /scripts/searchApiRebuild.php -- "$@"
 }
 
 log() {
@@ -63,6 +104,71 @@ if [ -z "$indexes" ]; then
   exit 0
 fi
 log "Indexes: $(echo "$indexes" | tr '\n' ' ')"
+
+# Runs a resumable rebuild operation until it prints "done". Each run indexes a bounded share and
+# exits, so the PHP process never grows past half of memory_limit. A failing run ends the job;
+# --rebuild --resume continues from the last page or item it finished.
+rebuild_loop() {
+  label=$1
+  shift
+  total=0
+  while :; do
+    output=$(rebuild_helper "$@" ${REINDEX_BATCH_SIZE:+"$REINDEX_BATCH_SIZE"})
+    state=${output%% *}
+    rest=${output#* }
+    total=$((total + ${rest%% *}))
+    case "$state" in
+      done) log "$label: $total items indexed"; return 0 ;;
+      more) log "$label: $total items indexed so far" ;;
+      *) echo "Unexpected output from the rebuild helper: $output" >&2; exit 1 ;;
+    esac
+  done
+}
+
+# Logs each line of a rebuild helper's output; a failing helper ends the job.
+log_rebuild_helper() {
+  output=$(rebuild_helper "$@")
+  [ -z "$output" ] || printf '%s\n' "$output" | while IFS= read -r line; do log "$line"; done
+}
+
+build_started() {
+  started=$(rebuild_helper started)
+  if [ -z "$started" ]; then
+    echo "No shadow build: run the reindex with --rebuild first" >&2
+    exit 1
+  fi
+  date -u -d "@$started" '+%Y-%m-%d %H:%M:%S UTC'
+}
+
+case "$mode" in
+  rebuild)
+    if [ "$resume" = yes ]; then
+      log "Resuming the shadow build that began at $(build_started)"
+      built=$(rebuild_helper resume "suffix=$suffix" "host=$host")
+    else
+      built=$(rebuild_helper begin "suffix=$suffix" "host=$host")
+    fi
+    log "Building $(echo "$built" | tr '\n' ' ')into core suffix '$suffix'${host:+ on host $host}"
+    rebuild_loop "Build" step
+    rebuild_loop "Changed since the build began" catchup shadow
+    log_rebuild_helper counts
+    log "Built. Compare the counts, swap the cores, then run the reindex with --finish"
+    exit 0
+    ;;
+  finish)
+    log "Finishing the shadow build that began at $(build_started)"
+    rebuild_loop "Changed since the build began" catchup live
+    log_rebuild_helper purge
+    rebuild_helper clear
+    log "Done"
+    exit 0
+    ;;
+  forget)
+    rebuild_helper clear
+    log "Forgot the shadow build"
+    exit 0
+    ;;
+esac
 
 if [ "$mode" = resume ]; then
   start=$(helper start-get)
