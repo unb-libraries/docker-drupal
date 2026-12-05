@@ -24,6 +24,9 @@
  *                           document counts.
  *   purge                   Deletes from each live core the documents of items its datasources no
  *                           longer list. Refuses unless a build completed.
+ *   endpoints-reset         Forgets what search_api_solr recorded about each Solr endpoint (its
+ *                           version among it), so the next request reads it again from the
+ *                           server now behind the same host and core.
  *   started                 The build's start time, or nothing.
  *   clear                   Forgets the build.
  *
@@ -533,6 +536,12 @@ switch ($operation) {
     foreach ($state['indexes'] as $id) {
       rebuild_purge($indexes[$id] ?? rebuild_fail("Index $id is gone or disabled"));
     }
+    break;
+
+  case 'endpoints-reset':
+    // search_api_solr keeps each endpoint's system info, Solr version included, in state for
+    // good; after the servers move to another Solr, it would go on reporting the old one.
+    \Drupal::state()->delete('search_api_solr.endpoint.data');
     break;
 
   case 'started':

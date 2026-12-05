@@ -22,8 +22,9 @@
 #                         live trackers are not written.
 #   reindex.sh --finish   After the operator swaps the cores, or points the servers at the built
 #                         ones: indexes again into the live cores the items changed since the build
-#                         began, deletes the documents of items that no longer exist, and forgets
-#                         the build.
+#                         began, deletes the documents of items that no longer exist, has
+#                         search_api_solr read each Solr server's version again, and forgets the
+#                         build.
 #   reindex.sh --forget   Forgets a stopped shadow build, so --rebuild can start a new one.
 #
 # REINDEX_BATCH_SIZE sets the items per batch; the default is each index's cron batch size.
@@ -159,6 +160,7 @@ case "$mode" in
     log "Finishing the shadow build that began at $(build_started)"
     rebuild_loop "Changed since the build began" catchup live
     log_rebuild_helper purge
+    rebuild_helper endpoints-reset
     rebuild_helper clear
     log "Done"
     exit 0
